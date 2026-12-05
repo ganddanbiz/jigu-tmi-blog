@@ -9,7 +9,7 @@ import { withCodexWriter } from "./writer";
 import { Pool, neonConfig } from "@neondatabase/serverless";
 import ws from "ws";
 import { allTopics, Topic } from "./topics";
-import { planQueries, pickImage } from "./images";
+import { planQueries, pickImage, useSharedImages } from "./images";
 import { codexImage, storeAiImage } from "./ai-image";
 
 neonConfig.webSocketConstructor = ws;
@@ -376,6 +376,7 @@ async function main() {
 
     writeLog("🖼️  이미지 가져오는 중...");
     const usedIds = await getUsedImageIds();
+    useSharedImages("jigutmi", topic.slug, (text, params) => pool.query(text, params).then((r) => r.rows));
     // 소제목마다 맞는 사진 (2026-11-24, scripts/images.ts) — 맞는 게 없으면 그 칸은 비운다
     const headings = [...content.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
     const sectionHeads = headings.slice(0, Math.min(4, Math.max(0, headings.length - 1))); // 마지막 h2(TMI 한 줄 요약) 제외
@@ -411,13 +412,7 @@ async function main() {
     // 본문 사진이 하나도 없으면 대표 이미지를 첫 칸에, 대표 이미지가 없으면 첫 본문 사진을 대표로
     if (!inlineImages.some(Boolean) && thumbnail) inlineImages[0] = thumbnail;
     thumbnail ??= inlineImages.find(Boolean) ?? null;
-    // 그래도 없으면 예전 방식(카테고리 사진, 검사 없음) — 발행이 멈추지 않게
-    if (!thumbnail) {
-      const old = await fetchImages(topic.category, usedIds);
-      thumbnail = old[0] ?? null;
-      if (!inlineImages.some(Boolean)) inlineImages.splice(0, inlineImages.length, ...old.slice(1));
-      writeLog("⚠️  맞는 사진을 못 찾아 카테고리 사진(검사 없음)으로 대신함");
-    }
+    // 2026-12-05: 맞는 사진이 없는 칸을 검사 안 된 카테고리 사진으로 채우지 않는다(사진 규칙). 사진이 모자라면 아래에서 발행을 미루고 다음 실행 때 다시 찾는다.
     const contentWithImages = injectImagesIntoContent(content, inlineImages, sectionHeads);
     if (thumbnail) writeLog(`🖼️  썸네일: ${thumbnail.url}`);
     writeLog(`🖼️  인라인 이미지: ${inlineImages.filter(Boolean).length}/${sectionHeads.length}장`);
